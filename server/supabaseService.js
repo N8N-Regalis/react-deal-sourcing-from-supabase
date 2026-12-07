@@ -9,12 +9,24 @@ const __dirname = dirname(__filename);
 dotenv.config({ path: join(__dirname, '..', '.env') });
 dotenv.config({ path: join(__dirname, '.env') });
 
-// Initialize Supabase client with service role key for full access
+// Initialize Supabase client once (service role key, server-side only).
+// Reusing a single instance avoids leaking a client + auth timer per request.
+let supabaseClient = null;
 function getSupabaseClient() {
-  return createClient(
-    process.env.SUPABASE_URL,
-    process.env.SUPABASE_SERVICE_ROLE_KEY
-  );
+  if (!supabaseClient) {
+    supabaseClient = createClient(
+      process.env.SUPABASE_URL,
+      process.env.SUPABASE_SERVICE_ROLE_KEY,
+      {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+          detectSessionInUrl: false,
+        },
+      }
+    );
+  }
+  return supabaseClient;
 }
 
 // In-memory cache with TTL (5 minutes for filter options, 30 seconds for submissions)
@@ -38,6 +50,14 @@ function setCache(key, data, customTTL = null) {
     expiry: Date.now() + (customTTL || CACHE_TTL)
   });
 }
+
+// Periodically evict expired entries that are never read again
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of cache) {
+    if (now > entry.expiry) cache.delete(key);
+  }
+}, 60 * 1000).unref();
 
 export function clearCache() {
   cache.clear();
